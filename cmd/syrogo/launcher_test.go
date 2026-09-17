@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -534,7 +535,7 @@ func TestClaudeSessionReporterRetriesAndReregistersAfterNotFound(t *testing.T) {
 		switch r.URL.Path {
 		case "/session/register":
 			registerCalls++
-			if registerCalls == 1 {
+			if registerCalls == 1 || registerCalls == 3 {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
@@ -560,7 +561,8 @@ func TestClaudeSessionReporterRetriesAndReregistersAfterNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	opts := launcherOptions{BaseURL: server.URL, Stderr: &bytes.Buffer{}}
+	stderr := &bytes.Buffer{}
+	opts := launcherOptions{BaseURL: server.URL, Stderr: stderr}
 	plan := launchPlan{Command: "claude", Client: launcherClient{InboundName: "anthropic-entry", ClientName: "claude", Token: "token"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	ticks := make(chan time.Time)
@@ -581,12 +583,67 @@ func TestClaudeSessionReporterRetriesAndReregistersAfterNotFound(t *testing.T) {
 	<-requestDone
 	ticks <- time.Now()
 	<-requestDone
+	ticks <- time.Now()
+	<-requestDone
 	cancel()
 	<-done
 
-	want := []string{"/session/register", "/session/register", "/session/heartbeat", "/session/register", "/session/heartbeat"}
+	want := []string{"/session/register", "/session/register", "/session/heartbeat", "/session/register", "/session/register", "/session/heartbeat"}
 	if !reflect.DeepEqual(paths, want) {
 		t.Fatalf("paths = %#v, want %#v", paths, want)
+	}
+	if output := stderr.String(); output != "" {
+		t.Fatalf("stderr = %q, want empty", output)
+	}
+}
+
+func TestClaudeSessionReporterSilentlyRecoversAfterHeartbeatTimeout(t *testing.T) {
+	firstHeartbeatStarted := make(chan struct{})
+	releaseFirstHeartbeat := make(chan struct{})
+	secondHeartbeatDone := make(chan struct{})
+	var heartbeatCalls int
+	var heartbeatMu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/session/heartbeat" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		heartbeatMu.Lock()
+		heartbeatCalls++
+		call := heartbeatCalls
+		heartbeatMu.Unlock()
+		if call == 1 {
+			close(firstHeartbeatStarted)
+			<-releaseFirstHeartbeat
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		close(secondHeartbeatDone)
+	}))
+	defer server.Close()
+
+	stderr := &bytes.Buffer{}
+	opts := launcherOptions{BaseURL: server.URL, Stderr: stderr}
+	plan := launchPlan{Client: launcherClient{InboundName: "anthropic-entry", ClientName: "claude", Token: "token"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	ticks := make(chan time.Time)
+	done := make(chan struct{})
+	reporter := &claudeSessionReporter{registered: true}
+	go func() {
+		defer close(done)
+		runClaudeSessionReporter(ctx, opts, plan, "session-1", 42, time.Now(), reporter, ticks)
+	}()
+
+	ticks <- time.Now()
+	<-firstHeartbeatStarted
+	time.Sleep(sessionRequestTimeout + 100*time.Millisecond)
+	close(releaseFirstHeartbeat)
+	ticks <- time.Now()
+	<-secondHeartbeatDone
+	cancel()
+	<-done
+
+	if output := stderr.String(); output != "" {
+		t.Fatalf("stderr = %q, want empty", output)
 	}
 }
 

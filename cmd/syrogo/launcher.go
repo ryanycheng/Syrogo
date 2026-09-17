@@ -403,8 +403,6 @@ func runClaudeSessionReporter(ctx context.Context, opts launcherOptions, plan la
 			if err == nil {
 				registered = true
 				reporter.setRegistered(true)
-			} else if ctx.Err() == nil {
-				logSessionReporterError(opts.Stderr, "retry register", opts, plan, sessionID, err)
 			}
 			continue
 		}
@@ -421,12 +419,8 @@ func runClaudeSessionReporter(ctx context.Context, opts launcherOptions, plan la
 			cancel()
 			registered = err == nil
 			reporter.setRegistered(registered)
-			if err != nil && ctx.Err() == nil {
-				logSessionReporterError(opts.Stderr, "retry register", opts, plan, sessionID, err)
-			}
 			continue
 		}
-		logSessionReporterError(opts.Stderr, "heartbeat", opts, plan, sessionID, err)
 	}
 }
 
