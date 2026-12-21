@@ -107,7 +107,7 @@ Syrogo 想解决的不是“再包一层 HTTP”，而是把这些变化收敛�
 | 路由能力 | `failover`、`round_robin`、`weighted_round_robin`、`target_model`、`model_map` | 从 inbound client tag 开始匹配 |
 | 流式能力 | Chat / Responses / Messages 的 SSE 序列化 | 部分兼容链路会本地回放 `runtime.StreamEvent`，不是上游逐帧透传 |
 | Tool calling | 最小 function tool loop 与 custom tool 覆盖 | Responses 与 Anthropic bridge 路径已有回归测试 |
-| Responses capability | `responses_previous_response_id`、`responses_builtin_tools`、`responses_tool_result_status_error`、`responses_assistant_history_native` | capability 声明仅适用于 `openai_responses` outbound |
+| Responses capability | `responses_previous_response_id`、`responses_builtin_tools`、`responses_tool_result_status_error`、`responses_assistant_history_native`、`responses_metadata`、`responses_context_management` | capability 声明仅适用于 `openai_responses` outbound |
 | 校验与测试 | 配置校验、smoke test、协议回归 | 本地已通过 `make test`、`make build`、`make lint` |
 
 ---

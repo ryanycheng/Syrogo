@@ -107,7 +107,7 @@ The current version supports:
 | Routing | `failover`, `round_robin`, `weighted_round_robin`, `target_model`, `model_map` | Match starts from inbound client tag |
 | Streaming | Chat / Responses / Messages SSE serialization | Some compatibility paths replay local `runtime.StreamEvent` instead of upstream frame passthrough |
 | Tool calling | Minimal function tool loop and custom tool coverage | Responses and Anthropic bridge paths have regression coverage |
-| Responses capabilities | `responses_previous_response_id`, `responses_builtin_tools`, `responses_tool_result_status_error`, `responses_assistant_history_native` | Capability declarations only apply to `openai_responses` outbounds |
+| Responses capabilities | `responses_previous_response_id`, `responses_builtin_tools`, `responses_tool_result_status_error`, `responses_assistant_history_native`, `responses_metadata`, `responses_context_management` | Capability declarations only apply to `openai_responses` outbounds |
 | Validation and tests | Config validation, smoke tests, protocol regressions | `make test`, `make build`, `make lint` pass locally |
 
 ---

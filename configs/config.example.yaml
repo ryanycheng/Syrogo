@@ -239,6 +239,8 @@ outbounds:
     #   responses_builtin_tools: false
     #   responses_tool_result_status_error: false
     #   responses_assistant_history_native: false
+    #   responses_metadata: false
+    #   responses_context_management: false
 
   - name: "anthropic-primary"
     protocol: "anthropic_messages"

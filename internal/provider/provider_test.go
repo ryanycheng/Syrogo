@@ -701,40 +701,39 @@ func TestEncodeOpenAIResponsesRequestDropsIncompatibleFieldsForPaypalAI(t *testi
 	}
 }
 
-func TestDetectOpenAIResponsesCompatibilityPaypalAI(t *testing.T) {
-	compat := detectOpenAIResponsesCompatibility("https://api.paypal-ai.com/v1")
-	if !compat.DropMetadata || !compat.DropContextManagement || !compat.RewriteAssistantToUser || !compat.DropToolErrorStatus {
-		t.Fatalf("compat = %#v, want metadata/context_management dropped, assistant rewritten, and tool error status omitted", compat)
-	}
-}
-
-func TestDetectOpenAIResponsesCompatibilityOfficialOpenAI(t *testing.T) {
-	compat := detectOpenAIResponsesCompatibility("https://api.openai.com/v1")
-	if compat.DropMetadata || compat.DropContextManagement || compat.RewriteAssistantToUser || compat.DropToolErrorStatus {
-		t.Fatalf("compat = %#v, want full responses support", compat)
+func TestDetectOpenAIResponsesCompatibilityIsURLIndependent(t *testing.T) {
+	for _, endpoint := range []string{"https://api.paypal-ai.com/v1", "https://api.openai.com/v1", "https://example.invalid/v1"} {
+		compat := detectOpenAIResponsesCompatibility(endpoint)
+		if compat != (openAIResponsesCompatibility{}) {
+			t.Fatalf("endpoint %q compatibility = %#v, want no URL-specific defaults", endpoint, compat)
+		}
 	}
 }
 
 func TestMergeOpenAIResponsesCompatibilityUsesConfigOverrides(t *testing.T) {
 	falseValue := false
 	trueValue := true
-	compat := mergeOpenAIResponsesCompatibility(detectOpenAIResponsesCompatibility("https://api.paypal-ai.com/v1"), config.OutboundCapabilities{
+	compat := mergeOpenAIResponsesCompatibility(openAIResponsesCompatibility{}, config.OutboundCapabilities{
 		ResponsesPreviousResponseID:     &trueValue,
 		ResponsesBuiltinTools:           &trueValue,
 		ResponsesToolResultStatusError:  &trueValue,
 		ResponsesAssistantHistoryNative: &trueValue,
+		ResponsesMetadata:               &trueValue,
+		ResponsesContextManagement:      &trueValue,
 	})
-	if compat.RejectPreviousResponse || compat.RejectBuiltinTools || compat.DropToolErrorStatus || compat.RewriteAssistantToUser {
-		t.Fatalf("compat = %#v, want config overrides to disable paypal defaults", compat)
+	if compat.RejectPreviousResponse || compat.RejectBuiltinTools || compat.DropToolErrorStatus || compat.RewriteAssistantToUser || compat.DropMetadata || compat.DropContextManagement {
+		t.Fatalf("compat = %#v, want all enabled capabilities preserved", compat)
 	}
 	compat = mergeOpenAIResponsesCompatibility(openAIResponsesCompatibility{}, config.OutboundCapabilities{
 		ResponsesPreviousResponseID:     &falseValue,
 		ResponsesBuiltinTools:           &falseValue,
 		ResponsesToolResultStatusError:  &falseValue,
 		ResponsesAssistantHistoryNative: &falseValue,
+		ResponsesMetadata:               &falseValue,
+		ResponsesContextManagement:      &falseValue,
 	})
-	if !compat.RejectPreviousResponse || !compat.RejectBuiltinTools || !compat.DropToolErrorStatus || !compat.RewriteAssistantToUser {
-		t.Fatalf("compat = %#v, want false capabilities to enforce guards/rewrites", compat)
+	if !compat.RejectPreviousResponse || !compat.RejectBuiltinTools || !compat.DropToolErrorStatus || !compat.RewriteAssistantToUser || !compat.DropMetadata || !compat.DropContextManagement {
+		t.Fatalf("compat = %#v, want all disabled capabilities enforced", compat)
 	}
 }
 

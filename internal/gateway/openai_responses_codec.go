@@ -25,14 +25,15 @@ type openAIResponsesRequest struct {
 }
 
 type openAIResponsesInputItem struct {
-	Type    string          `json:"type"`
-	Role    string          `json:"role,omitempty"`
-	Content json.RawMessage `json:"content,omitempty"`
-	CallID  string          `json:"call_id,omitempty"`
-	Name    string          `json:"name,omitempty"`
-	Input   json.RawMessage `json:"input,omitempty"`
-	Output  json.RawMessage `json:"output,omitempty"`
-	Status  string          `json:"status,omitempty"`
+	Type    string                `json:"type"`
+	Role    string                `json:"role,omitempty"`
+	Content json.RawMessage       `json:"content,omitempty"`
+	CallID  string                `json:"call_id,omitempty"`
+	Name    string                `json:"name,omitempty"`
+	Input   json.RawMessage       `json:"input,omitempty"`
+	Output  json.RawMessage       `json:"output,omitempty"`
+	Status  string                `json:"status,omitempty"`
+	Tools   []openAIResponsesTool `json:"tools,omitempty"`
 }
 
 type openAIResponsesContentPart struct {
@@ -156,11 +157,18 @@ func buildRuntimeRequestFromResponses(req openAIResponsesRequest) (runtime.Reque
 }
 
 func buildSemanticRequestFromResponses(req openAIResponsesRequest) (semantic.Request, error) {
-	turns, err := parseOpenAIResponsesInput(req.Input)
+	input, additionalTools, err := normalizeOpenAIResponsesAdditionalTools(req.Input)
 	if err != nil {
 		return semantic.Request{}, err
 	}
-	tools, err := parseOpenAIResponsesTools(req.Tools)
+	turns, err := parseOpenAIResponsesInput(input)
+	if err != nil {
+		return semantic.Request{}, err
+	}
+	allTools := make([]openAIResponsesTool, 0, len(req.Tools)+len(additionalTools))
+	allTools = append(allTools, req.Tools...)
+	allTools = append(allTools, additionalTools...)
+	tools, err := parseOpenAIResponsesTools(allTools)
 	if err != nil {
 		return semantic.Request{}, err
 	}
@@ -220,6 +228,36 @@ func parseOpenAIResponsesTools(raw []openAIResponsesTool) ([]semantic.ToolDefini
 		tools = append(tools, toolDef)
 	}
 	return tools, nil
+}
+
+func normalizeOpenAIResponsesAdditionalTools(raw json.RawMessage) (json.RawMessage, []openAIResponsesTool, error) {
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return raw, nil, nil
+	}
+
+	var items []openAIResponsesInputItem
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, nil, fmt.Errorf("unsupported responses input")
+	}
+	if len(items) == 0 {
+		return nil, nil, fmt.Errorf("input is required")
+	}
+
+	filtered := make([]openAIResponsesInputItem, 0, len(items))
+	additionalTools := make([]openAIResponsesTool, 0)
+	for _, item := range items {
+		if item.Type == "additional_tools" {
+			additionalTools = append(additionalTools, item.Tools...)
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	encoded, err := json.Marshal(filtered)
+	if err != nil {
+		return nil, nil, fmt.Errorf("normalize responses input: %w", err)
+	}
+	return encoded, additionalTools, nil
 }
 
 func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {

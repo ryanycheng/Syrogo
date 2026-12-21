@@ -2003,6 +2003,32 @@ func TestBuildRuntimeRequestFromResponsesSupportsItemArray(t *testing.T) {
 	}
 }
 
+func TestBuildRuntimeRequestFromResponsesMergesAdditionalTools(t *testing.T) {
+	req := openAIResponsesRequest{
+		Model: "gpt-4o-mini",
+		Input: json.RawMessage(`[
+			{"type":"additional_tools","tools":[
+				{"type":"function","name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}
+			]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}
+		]`),
+	}
+
+	got, err := buildRuntimeRequestFromResponses(req)
+	if err != nil {
+		t.Fatalf("buildRuntimeRequestFromResponses() error = %v", err)
+	}
+	if len(got.Tools) != 1 {
+		t.Fatalf("len(Tools) = %d, want 1", len(got.Tools))
+	}
+	if got.Tools[0].Name != "get_weather" || got.Tools[0].Type != "function" {
+		t.Fatalf("Tools[0] = %#v, want merged function tool", got.Tools[0])
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Parts[0].Text != "hello" {
+		t.Fatalf("Messages = %#v, want one user message", got.Messages)
+	}
+}
+
 func TestResponsesRejectsUnsupportedInputItemType(t *testing.T) {
 	h := newTestHandler(t, map[string]provider.Provider{"mock": provider.NewMock("mock")}, testRoutingConfig(), testDualProtocolInbounds(), testOutbounds())
 	mux := http.NewServeMux()

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -233,25 +232,8 @@ func newOpenAIProvider(name, baseURL string, apiKeys []string, capabilities conf
 	}
 }
 
-func detectOpenAIResponsesCompatibility(baseURL string) openAIResponsesCompatibility {
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil {
-		return openAIResponsesCompatibility{}
-	}
-
-	switch strings.ToLower(parsed.Hostname()) {
-	case "api.paypal-ai.com":
-		return openAIResponsesCompatibility{
-			DropMetadata:           true,
-			DropContextManagement:  true,
-			RewriteAssistantToUser: true,
-			DropToolErrorStatus:    true,
-			RejectPreviousResponse: true,
-			RejectBuiltinTools:     true,
-		}
-	default:
-		return openAIResponsesCompatibility{}
-	}
+func detectOpenAIResponsesCompatibility(_ string) openAIResponsesCompatibility {
+	return openAIResponsesCompatibility{}
 }
 
 func mergeOpenAIResponsesCompatibility(base openAIResponsesCompatibility, capabilities config.OutboundCapabilities) openAIResponsesCompatibility {
@@ -266,6 +248,12 @@ func mergeOpenAIResponsesCompatibility(base openAIResponsesCompatibility, capabi
 	}
 	if capabilities.ResponsesAssistantHistoryNative != nil {
 		base.RewriteAssistantToUser = !*capabilities.ResponsesAssistantHistoryNative
+	}
+	if capabilities.ResponsesMetadata != nil {
+		base.DropMetadata = !*capabilities.ResponsesMetadata
+	}
+	if capabilities.ResponsesContextManagement != nil {
+		base.DropContextManagement = !*capabilities.ResponsesContextManagement
 	}
 	return base
 }

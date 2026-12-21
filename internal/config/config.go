@@ -211,6 +211,8 @@ type OutboundCapabilities struct {
 	ResponsesBuiltinTools           *bool  `yaml:"responses_builtin_tools" json:"responses_builtin_tools"`
 	ResponsesToolResultStatusError  *bool  `yaml:"responses_tool_result_status_error" json:"responses_tool_result_status_error"`
 	ResponsesAssistantHistoryNative *bool  `yaml:"responses_assistant_history_native" json:"responses_assistant_history_native"`
+	ResponsesMetadata               *bool  `yaml:"responses_metadata" json:"responses_metadata"`
+	ResponsesContextManagement      *bool  `yaml:"responses_context_management" json:"responses_context_management"`
 	UsageEstimation                 bool   `yaml:"usage_estimation" json:"usage_estimation"`
 	UsageEstimationMode             string `yaml:"usage_estimation_mode" json:"usage_estimation_mode"`
 }
@@ -655,7 +657,7 @@ func (c Config) Validate() error {
 		switch outbound.Protocol {
 		case "openai_responses":
 		case "openai_chat", "anthropic_messages":
-			if outbound.Capabilities.ResponsesPreviousResponseID != nil || outbound.Capabilities.ResponsesBuiltinTools != nil || outbound.Capabilities.ResponsesToolResultStatusError != nil || outbound.Capabilities.ResponsesAssistantHistoryNative != nil {
+			if outbound.Capabilities.ResponsesPreviousResponseID != nil || outbound.Capabilities.ResponsesBuiltinTools != nil || outbound.Capabilities.ResponsesToolResultStatusError != nil || outbound.Capabilities.ResponsesAssistantHistoryNative != nil || outbound.Capabilities.ResponsesMetadata != nil || outbound.Capabilities.ResponsesContextManagement != nil {
 				return fmt.Errorf("outbounds.%s.responses capabilities are only supported for openai_responses", outbound.Name)
 			}
 		case "mock":
