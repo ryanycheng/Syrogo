@@ -323,7 +323,7 @@ func (p *OpenAICompatibleProvider) completionWithAPIKey(ctx context.Context, req
 		if err := json.Unmarshal(responseBody, &resp); err != nil {
 			return runtime.Response{}, NewTransientError(fmt.Errorf("decode response: %w", err))
 		}
-		return decodeOpenAIResponsesResponse(resp)
+		return decodeOpenAIResponsesResponseWithRequest(resp, req)
 	default:
 		var resp openAIChatResponseEnvelope
 		if err := json.Unmarshal(responseBody, &resp); err != nil {

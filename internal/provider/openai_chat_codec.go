@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/ryanycheng/Syrogo/internal/runtime"
 )
@@ -64,6 +65,13 @@ type openAIChatResponseEnvelope struct {
 	} `json:"usage,omitempty"`
 }
 
+func encodeOpenAIChatToolName(name string) string {
+	if index := strings.Index(name, "."); index > 0 {
+		return name[:index] + "__" + name[index+1:]
+	}
+	return name
+}
+
 func encodeOpenAIChatRequest(req runtime.Request) any {
 	messages := make([]openAIChatMessage, 0, len(req.Messages)+1)
 	if req.System != "" {
@@ -117,7 +125,7 @@ func encodeOpenAIChatRequest(req runtime.Request) any {
 			payload.Tools = append(payload.Tools, openAIToolDefinition{
 				Type: "function",
 				Function: openAIToolSpecDefinition{
-					Name:        tool.Name,
+					Name:        encodeOpenAIChatToolName(tool.Name),
 					Description: tool.Description,
 					Parameters:  normalizedToolSchema(tool.InputSchema),
 				},
@@ -164,10 +172,18 @@ func decodeOpenAIChatResponse(resp openAIChatResponseEnvelope) (runtime.Response
 	if len(resp.Choices[0].Message.ToolCalls) > 0 {
 		message.ToolCalls = make([]runtime.ToolCall, 0, len(resp.Choices[0].Message.ToolCalls))
 		for _, call := range resp.Choices[0].Message.ToolCalls {
+			callType := "function"
+			input := ""
+			if strings.HasSuffix(call.Function.Name, "__exec") {
+				callType = "custom"
+				input = call.Function.Arguments
+			}
 			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{
 				ID:        call.ID,
-				Name:      call.Function.Name,
+				Type:      callType,
+				Name:      encodeOpenAIChatToolName(call.Function.Name),
 				Arguments: call.Function.Arguments,
+				Input:     input,
 			})
 		}
 	}

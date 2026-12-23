@@ -435,10 +435,14 @@ func lowerSemanticRequest(req semantic.Request) runtime.Request {
 		OutputEffort:       req.Options.OutputEffort,
 		Messages:           make([]runtime.Message, 0, len(req.Turns)),
 		Tools:              make([]runtime.ToolDefinition, 0, len(req.Tools)),
+		ToolNamespaces:     make([]runtime.ToolNamespace, 0, len(req.ToolNamespaces)),
 		ToolChoice:         append(json.RawMessage(nil), req.Options.ToolChoice...),
 	}
 	for _, tool := range req.Tools {
 		result.Tools = append(result.Tools, runtime.ToolDefinition{Type: tool.Type, Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, Format: append(json.RawMessage(nil), tool.Format...), Raw: append(json.RawMessage(nil), tool.Raw...)})
+	}
+	for _, namespace := range req.ToolNamespaces {
+		result.ToolNamespaces = append(result.ToolNamespaces, runtime.ToolNamespace{Name: namespace.Name, Description: namespace.Description, Tools: append(json.RawMessage(nil), namespace.Tools...), Raw: append(json.RawMessage(nil), namespace.Raw...)})
 	}
 	for _, turn := range req.Turns {
 		result.Messages = append(result.Messages, lowerSemanticTurn(turn))

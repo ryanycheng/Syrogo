@@ -2003,6 +2003,24 @@ func TestBuildRuntimeRequestFromResponsesSupportsItemArray(t *testing.T) {
 	}
 }
 
+func TestBuildRuntimeRequestFromResponsesExpandsToolNamespaces(t *testing.T) {
+	req := openAIResponsesRequest{
+		Model: "gpt-6.2-sol",
+		Input: json.RawMessage(`[{"type":"additional_tools","tools":[{"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep","parameters":{"type":"object","properties":{"duration_ms":{"type":"number"}}}}]}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]`),
+	}
+
+	got, err := buildRuntimeRequestFromResponses(req)
+	if err != nil {
+		t.Fatalf("buildRuntimeRequestFromResponses() error = %v", err)
+	}
+	if len(got.Tools) != 1 || got.Tools[0].Name != "clock__sleep" {
+		t.Fatalf("Tools = %#v, want expanded sleep tool", got.Tools)
+	}
+	if string(got.Tools[0].InputSchema) != `{"properties":{"duration_ms":{"type":"number"}},"type":"object"}` {
+		t.Fatalf("InputSchema = %s, want nested schema", got.Tools[0].InputSchema)
+	}
+}
+
 func TestBuildRuntimeRequestFromResponsesMergesAdditionalTools(t *testing.T) {
 	req := openAIResponsesRequest{
 		Model: "gpt-4o-mini",

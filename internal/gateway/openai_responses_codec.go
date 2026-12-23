@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ryanycheng/Syrogo/internal/config"
 	"github.com/ryanycheng/Syrogo/internal/runtime"
@@ -43,12 +44,13 @@ type openAIResponsesContentPart struct {
 }
 
 type openAIResponsesTool struct {
-	Type        string          `json:"type,omitempty"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-	Format      json.RawMessage `json:"format,omitempty"`
-	Raw         json.RawMessage `json:"-"`
+	Type        string                `json:"type,omitempty"`
+	Name        string                `json:"name"`
+	Description string                `json:"description"`
+	Parameters  json.RawMessage       `json:"parameters,omitempty"`
+	Format      json.RawMessage       `json:"format,omitempty"`
+	Tools       []openAIResponsesTool `json:"tools,omitempty"`
+	Raw         json.RawMessage       `json:"-"`
 }
 
 func (t *openAIResponsesTool) UnmarshalJSON(data []byte) error {
@@ -63,6 +65,7 @@ func (t *openAIResponsesTool) UnmarshalJSON(data []byte) error {
 	t.Description = decoded.Description
 	t.Parameters = append(t.Parameters[:0], decoded.Parameters...)
 	t.Format = append(t.Format[:0], decoded.Format...)
+	t.Tools = decoded.Tools
 	return nil
 }
 
@@ -99,13 +102,24 @@ func (openAIResponsesCodec) Handle(h *Handler, w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "model is required")
 		return
 	}
-	if len(req.Input) == 0 {
-		logger.Warn("request validation failed",
-			slog.String("model", req.Model),
-			slog.String("reason", "input is required"),
-		)
-		writeError(w, http.StatusBadRequest, "input is required")
-		return
+	var snapErr error
+	if traceInboundEnabled() {
+		snapErr = writeInboundDebugSnapshot(inboundDebugSnapshot{
+			Path:       r.URL.Path,
+			Inbound:    inbound.Name,
+			ClientTag:  client.Binding.Tag,
+			ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			RawBody:    append(json.RawMessage(nil), body...),
+			Parsed: map[string]any{
+				"model":  req.Model,
+				"stream": req.Stream,
+				"input":  json.RawMessage(req.Input),
+				"tools":  req.Tools,
+			},
+		})
+	}
+	if snapErr != nil {
+		logger.Warn("inbound trace write failed", slog.Any("error", snapErr))
 	}
 
 	internalReq, err := buildRuntimeRequestFromResponses(req)
@@ -172,10 +186,26 @@ func buildSemanticRequestFromResponses(req openAIResponsesRequest) (semantic.Req
 	if err != nil {
 		return semantic.Request{}, err
 	}
+	namespaces := make([]semantic.ToolNamespace, 0)
+	for _, tool := range additionalTools {
+		if tool.Type != "namespace" {
+			continue
+		}
+		rawTools, marshalErr := json.Marshal(tool.Tools)
+		if marshalErr != nil {
+			return semantic.Request{}, fmt.Errorf("marshal namespace %q tools: %w", tool.Name, marshalErr)
+		}
+		raw, marshalErr := json.Marshal(tool)
+		if marshalErr != nil {
+			return semantic.Request{}, fmt.Errorf("marshal namespace %q: %w", tool.Name, marshalErr)
+		}
+		namespaces = append(namespaces, semantic.ToolNamespace{Name: tool.Name, Description: tool.Description, Tools: rawTools, Raw: raw})
+	}
 	semanticReq := semantic.Request{
-		Model: req.Model,
-		Turns: turns,
-		Tools: tools,
+		Model:          req.Model,
+		Turns:          turns,
+		Tools:          tools,
+		ToolNamespaces: namespaces,
 		Options: semantic.GenerateOptions{
 			Stream:             req.Stream,
 			PreviousResponseID: req.PreviousResponseID,
@@ -187,9 +217,45 @@ func buildSemanticRequestFromResponses(req openAIResponsesRequest) (semantic.Req
 	return semanticReq, nil
 }
 
+func responseToolName(name string) string {
+	if index := strings.Index(name, "__"); index > 0 {
+		name = name[index+2:]
+	}
+	if index := strings.Index(name, "."); index > 0 {
+		return name[index+1:]
+	}
+	return name
+}
+
+func chatToolName(namespace, name string) string {
+	if namespace == "" {
+		return name
+	}
+	return namespace + "__" + name
+}
+
 func parseOpenAIResponsesTools(raw []openAIResponsesTool) ([]semantic.ToolDefinition, error) {
+	return parseOpenAIResponsesToolsWithPrefix(raw, "")
+}
+
+func parseOpenAIResponsesToolsWithPrefix(raw []openAIResponsesTool, prefix string) ([]semantic.ToolDefinition, error) {
 	tools := make([]semantic.ToolDefinition, 0, len(raw))
 	for _, tool := range raw {
+		if tool.Type == "namespace" {
+			nestedPrefix := tool.Name
+			if prefix != "" {
+				nestedPrefix = prefix + "." + nestedPrefix
+			}
+			nested, err := parseOpenAIResponsesToolsWithPrefix(tool.Tools, nestedPrefix)
+			if err != nil {
+				return nil, err
+			}
+			tools = append(tools, nested...)
+			continue
+		}
+		if prefix != "" {
+			tool.Name = chatToolName(prefix, tool.Name)
+		}
 		if tool.Type == "" {
 			tool.Type = "function"
 		}
@@ -423,7 +489,7 @@ func buildOpenAIResponsesOutput(resp runtime.Response) []map[string]any {
 			output = append(output, map[string]any{
 				"type":    "custom_tool_call",
 				"call_id": call.ID,
-				"name":    call.Name,
+				"name":    responseToolName(call.Name),
 				"input":   call.Input,
 			})
 			continue
@@ -435,7 +501,7 @@ func buildOpenAIResponsesOutput(resp runtime.Response) []map[string]any {
 		output = append(output, map[string]any{
 			"type":    "function_call",
 			"call_id": call.ID,
-			"name":    call.Name,
+			"name":    responseToolName(call.Name),
 			"input":   input,
 		})
 	}
@@ -528,7 +594,7 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 			"status":  status,
 			"type":    itemType,
 			"call_id": call.ID,
-			"name":    call.Name,
+			"name":    responseToolName(call.Name),
 		}
 		if call.Type == "custom" {
 			item["type"] = "custom_tool_call"
@@ -653,7 +719,7 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 					"status":  "in_progress",
 					"type":    "function_call",
 					"call_id": call.ID,
-					"name":    call.Name,
+					"name":    responseToolName(call.Name),
 				}
 				if call.Type == "custom" {
 					item["type"] = "custom_tool_call"

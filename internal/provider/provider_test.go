@@ -461,6 +461,29 @@ func TestDecodeAnthropicMessagesResponseSplitsMixedTextAndToolUse(t *testing.T) 
 	}
 }
 
+func TestDecodeOpenAIResponsesResponseRestoresNamespaceToolName(t *testing.T) {
+	resp, err := decodeOpenAIResponsesResponseWithRequest(openAIResponsesEnvelope{
+		ID:     "resp_tool_123",
+		Object: "response",
+		Model:  "gpt-4o-mini",
+		Output: []openAIResponsesOutputItem{{
+			Type:   "custom_tool_call",
+			CallID: "call_exec",
+			Name:   "exec",
+			Input:  json.RawMessage(`{"cmd":"ls"}`),
+		}},
+	}, runtime.Request{ToolNamespaces: []runtime.ToolNamespace{{
+		Name:  "functions",
+		Tools: json.RawMessage(`[{"type":"custom","name":"exec"}]`),
+	}}})
+	if err != nil {
+		t.Fatalf("decodeOpenAIResponsesResponseWithRequest() error = %v", err)
+	}
+	if len(resp.Message.ToolCalls) != 1 || resp.Message.ToolCalls[0].Name != "functions.exec" {
+		t.Fatalf("resp.Message.ToolCalls = %#v, want functions.exec", resp.Message.ToolCalls)
+	}
+}
+
 func TestDecodeOpenAIResponsesResponsePreservesJSONBlock(t *testing.T) {
 	resp, err := decodeOpenAIResponsesResponse(openAIResponsesEnvelope{
 		ID:     "resp_json_123",

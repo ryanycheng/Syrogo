@@ -3,13 +3,14 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/ryanycheng/Syrogo/internal/runtime"
 )
 
 type openAIResponsesTextPart struct {
 	Type  string          `json:"type"`
-	Text  string          `json:"text,omitempty"`
+	Text  string          `json:"text"`
 	Value json.RawMessage `json:"value,omitempty"`
 }
 
@@ -23,14 +24,16 @@ type openAIResponsesInputItem struct {
 	Input     any                       `json:"input,omitempty"`
 	Output    string                    `json:"output,omitempty"`
 	Status    string                    `json:"status,omitempty"`
+	Tools     []any                     `json:"tools,omitempty"`
 }
 
 type openAIResponsesTool struct {
-	Type        string          `json:"type"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-	Format      json.RawMessage `json:"format,omitempty"`
+	Type        string                `json:"type"`
+	Name        string                `json:"name"`
+	Description string                `json:"description"`
+	Parameters  json.RawMessage       `json:"parameters,omitempty"`
+	Format      json.RawMessage       `json:"format,omitempty"`
+	Tools       []openAIResponsesTool `json:"tools,omitempty"`
 }
 
 type openAIResponsesRequest struct {
@@ -76,6 +79,13 @@ type openAIResponsesEnvelope struct {
 	} `json:"usage,omitempty"`
 }
 
+func responsesToolCallName(name string) string {
+	if index := strings.Index(name, "."); index > 0 {
+		return name[index+1:]
+	}
+	return name
+}
+
 func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCompatibility) any {
 	input := make([]openAIResponsesInputItem, 0, len(req.Messages))
 	for _, msg := range req.Messages {
@@ -99,7 +109,7 @@ func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCom
 				encoded := openAIResponsesInputItem{
 					Type:   "function_call",
 					CallID: call.ID,
-					Name:   call.Name,
+					Name:   responsesToolCallName(call.Name),
 				}
 				if call.Type == "custom" {
 					encoded.Type = "custom_tool_call"
@@ -116,14 +126,31 @@ func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCom
 				role = string(runtime.MessageRoleUser)
 				text = "Previous assistant message:\n" + text
 			}
+			contentType := "input_text"
+			if msg.Role == runtime.MessageRoleAssistant {
+				contentType = "output_text"
+			}
 			input = append(input, openAIResponsesInputItem{
 				Type: "message",
 				Role: role,
 				Content: []openAIResponsesTextPart{{
-					Type: "input_text",
+					Type: contentType,
 					Text: text,
 				}},
 			})
+		}
+	}
+
+	if len(req.ToolNamespaces) > 0 {
+		items := make([]any, 0, len(req.ToolNamespaces))
+		for _, namespace := range req.ToolNamespaces {
+			var raw any
+			if err := json.Unmarshal(namespace.Raw, &raw); err == nil {
+				items = append(items, raw)
+			}
+		}
+		if len(items) > 0 {
+			input = append([]openAIResponsesInputItem{{Type: "additional_tools", Role: "developer", Tools: items}}, input...)
 		}
 	}
 
@@ -149,7 +176,7 @@ func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCom
 	if req.MaxTokens > 0 {
 		payload.MaxOutputTokens = req.MaxTokens
 	}
-	if len(req.Tools) > 0 {
+	if len(req.Tools) > 0 && len(req.ToolNamespaces) == 0 {
 		payload.Tools = make([]any, 0, len(req.Tools))
 		for _, tool := range req.Tools {
 			if shouldDropOpenAIResponsesTool(tool) {
@@ -206,7 +233,48 @@ func shouldDropOpenAIResponsesTool(tool runtime.ToolDefinition) bool {
 	return false
 }
 
+func restoreResponsesToolCallName(name string, req runtime.Request) string {
+	if name == "" || strings.Contains(name, ".") {
+		return name
+	}
+	matches := make([]string, 0, 1)
+	var collect func([]openAIResponsesTool, string)
+	collect = func(tools []openAIResponsesTool, prefix string) {
+		for _, tool := range tools {
+			if tool.Type == "namespace" {
+				nestedPrefix := tool.Name
+				if prefix != "" {
+					nestedPrefix = prefix + "." + nestedPrefix
+				}
+				collect(tool.Tools, nestedPrefix)
+				continue
+			}
+			if tool.Name == name {
+				if prefix != "" {
+					matches = append(matches, prefix+"."+name)
+				} else {
+					matches = append(matches, name)
+				}
+			}
+		}
+	}
+	for _, namespace := range req.ToolNamespaces {
+		var tools []openAIResponsesTool
+		if json.Unmarshal(namespace.Tools, &tools) == nil {
+			collect(tools, namespace.Name)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	return name
+}
+
 func decodeOpenAIResponsesResponse(resp openAIResponsesEnvelope) (runtime.Response, error) {
+	return decodeOpenAIResponsesResponseWithRequest(resp, runtime.Request{})
+}
+
+func decodeOpenAIResponsesResponseWithRequest(resp openAIResponsesEnvelope, req runtime.Request) (runtime.Response, error) {
 	if len(resp.Output) == 0 {
 		return runtime.Response{}, NewFatalError(fmt.Errorf("upstream response missing output"))
 	}
@@ -239,7 +307,7 @@ func decodeOpenAIResponsesResponse(resp openAIResponsesEnvelope) (runtime.Respon
 			if arguments == "" && len(item.Input) > 0 {
 				arguments = compactJSONOrEmpty(item.Input)
 			}
-			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{ID: item.CallID, Type: "function", Name: item.Name, Arguments: arguments})
+			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{ID: item.CallID, Type: "function", Name: restoreResponsesToolCallName(item.Name, req), Arguments: arguments})
 		case "custom_tool_call":
 			var input string
 			if len(item.Input) > 0 {
@@ -247,7 +315,7 @@ func decodeOpenAIResponsesResponse(resp openAIResponsesEnvelope) (runtime.Respon
 					input = string(item.Input)
 				}
 			}
-			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{ID: item.CallID, Type: "custom", Name: item.Name, Input: input})
+			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{ID: item.CallID, Type: "custom", Name: restoreResponsesToolCallName(item.Name, req), Input: input})
 		}
 	}
 	if len(message.Parts) == 0 && len(message.ToolCalls) == 0 {

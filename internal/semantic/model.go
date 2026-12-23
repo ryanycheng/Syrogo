@@ -7,11 +7,12 @@ type Role string
 type SegmentKind string
 
 type Request struct {
-	Model        string
-	Instructions []Segment
-	Turns        []Turn
-	Tools        []ToolDefinition
-	Options      GenerateOptions
+	Model          string
+	Instructions   []Segment
+	Turns          []Turn
+	Tools          []ToolDefinition
+	ToolNamespaces []ToolNamespace
+	Options        GenerateOptions
 }
 
 type Turn struct {
@@ -50,6 +51,13 @@ type DataPart struct {
 
 type SegmentMeta struct {
 	Provider map[string]any
+}
+
+type ToolNamespace struct {
+	Name        string
+	Description string
+	Tools       json.RawMessage
+	Raw         json.RawMessage
 }
 
 type ToolDefinition struct {

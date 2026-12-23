@@ -82,6 +82,13 @@ type ToolCall struct {
 	Input     string
 }
 
+type ToolNamespace struct {
+	Name        string
+	Description string
+	Tools       json.RawMessage
+	Raw         json.RawMessage
+}
+
 type ToolDefinition struct {
 	Type        string
 	Name        string
@@ -106,6 +113,7 @@ type Request struct {
 	MaxTokens          int
 	Messages           []Message
 	Tools              []ToolDefinition
+	ToolNamespaces     []ToolNamespace
 	ToolChoice         json.RawMessage
 	Stream             bool
 	PreviousResponseID string
