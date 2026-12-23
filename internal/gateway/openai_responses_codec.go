@@ -354,6 +354,12 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 	}
 
 	turns := make([]semantic.Turn, 0, len(items))
+	pendingCallIDs := make(map[string][]string)
+	for _, item := range items {
+		if item.Type == "function_call" && item.CallID != "" {
+			pendingCallIDs[item.Name] = append(pendingCallIDs[item.Name], item.CallID)
+		}
+	}
 	for _, item := range items {
 		switch item.Type {
 		case "message":
@@ -380,6 +386,12 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 				return nil, err
 			}
 			callID := item.CallID
+			if callID == "" {
+				if ids := pendingCallIDs[item.Name]; len(ids) > 0 {
+					callID = ids[0]
+					pendingCallIDs[item.Name] = ids[1:]
+				}
+			}
 			if callID == "" {
 				callID = item.ID
 			}
