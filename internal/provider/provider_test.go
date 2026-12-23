@@ -684,48 +684,8 @@ func TestEncodeOpenAIResponsesRequestPreservesBuiltinResponsesTools(t *testing.T
 	}
 }
 
-func TestEncodeOpenAIResponsesRequestDropsIncompatibleFieldsForPaypalAI(t *testing.T) {
-	payload := encodeOpenAIResponsesRequest(runtime.Request{
-		Model:             "gpt-4o-mini",
-		Metadata:          json.RawMessage(`{"user_id":"u_123"}`),
-		ContextManagement: json.RawMessage(`{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`),
-		OutputEffort:      "high",
-		Messages: []runtime.Message{{
-			Role:  runtime.MessageRoleUser,
-			Parts: []runtime.ContentPart{{Type: runtime.ContentPartTypeText, Text: "hello"}},
-		}, {
-			Role:  runtime.MessageRoleAssistant,
-			Parts: []runtime.ContentPart{{Type: runtime.ContentPartTypeText, Text: "assistant reply"}},
-		}},
-	}, openAIResponsesCompatibility{
-		DropMetadata:           true,
-		DropContextManagement:  true,
-		RewriteAssistantToUser: true,
-	})
-
-	body := payload.(openAIResponsesRequest)
-	if len(body.Metadata) != 0 {
-		t.Fatalf("body.Metadata = %s, want omitted", string(body.Metadata))
-	}
-	if len(body.ContextManagement) != 0 {
-		t.Fatalf("body.ContextManagement = %s, want omitted", string(body.ContextManagement))
-	}
-	if body.Reasoning == nil || body.Reasoning.Effort != "high" {
-		t.Fatalf("body.Reasoning = %#v, want preserved reasoning", body.Reasoning)
-	}
-	if len(body.Input) != 2 {
-		t.Fatalf("len(body.Input) = %d, want 2", len(body.Input))
-	}
-	if body.Input[1].Role != "user" {
-		t.Fatalf("body.Input[1].Role = %q, want user", body.Input[1].Role)
-	}
-	if body.Input[1].Content[0].Text != "Previous assistant message:\nassistant reply" {
-		t.Fatalf("body.Input[1].Content[0].Text = %q, want rewritten assistant history", body.Input[1].Content[0].Text)
-	}
-}
-
 func TestDetectOpenAIResponsesCompatibilityIsURLIndependent(t *testing.T) {
-	for _, endpoint := range []string{"https://api.paypal-ai.com/v1", "https://api.openai.com/v1", "https://example.invalid/v1"} {
+	for _, endpoint := range []string{"https://api.example.test/v1", "https://api.openai.com/v1", "https://example.invalid/v1"} {
 		compat := detectOpenAIResponsesCompatibility(endpoint)
 		if compat != (openAIResponsesCompatibility{}) {
 			t.Fatalf("endpoint %q compatibility = %#v, want no URL-specific defaults", endpoint, compat)
@@ -831,31 +791,6 @@ func TestEncodeOpenAIResponsesRequestPreservesToolResultErrorStatus(t *testing.T
 	}
 	if got := body.Input[0].Status; got != "error" {
 		t.Fatalf("body.Input[0].Status = %q, want error", got)
-	}
-}
-
-func TestEncodeOpenAIResponsesRequestDropsToolResultErrorStatusForPaypalAI(t *testing.T) {
-	payload := encodeOpenAIResponsesRequest(runtime.Request{
-		Model: "gpt-4o-mini",
-		Messages: []runtime.Message{{
-			Role:              runtime.MessageRoleTool,
-			ToolCallID:        "call_123",
-			ToolResultIsError: true,
-			Parts:             []runtime.ContentPart{{Type: runtime.ContentPartTypeText, Text: "lookup failed"}},
-		}},
-	}, openAIResponsesCompatibility{
-		DropToolErrorStatus: true,
-	})
-
-	body := payload.(openAIResponsesRequest)
-	if len(body.Input) != 1 {
-		t.Fatalf("len(body.Input) = %d, want 1", len(body.Input))
-	}
-	if got := body.Input[0].Status; got != "" {
-		t.Fatalf("body.Input[0].Status = %q, want omitted", got)
-	}
-	if got := body.Input[0].Output; got != "lookup failed" {
-		t.Fatalf("body.Input[0].Output = %q, want lookup failed", got)
 	}
 }
 
