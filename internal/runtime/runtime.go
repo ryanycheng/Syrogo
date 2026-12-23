@@ -69,9 +69,10 @@ const (
 )
 
 type ContentPart struct {
-	Type ContentPartType
-	Text string
-	Data json.RawMessage
+	Type   ContentPartType
+	Text   string
+	Format string
+	Data   json.RawMessage
 }
 
 type ToolCall struct {

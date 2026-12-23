@@ -12,6 +12,15 @@ type openAIResponsesTextPart struct {
 	Type  string          `json:"type"`
 	Text  string          `json:"text"`
 	Value json.RawMessage `json:"value,omitempty"`
+	Raw   json.RawMessage `json:"-"`
+}
+
+func (p openAIResponsesTextPart) MarshalJSON() ([]byte, error) {
+	if len(p.Raw) > 0 {
+		return p.Raw, nil
+	}
+	type alias openAIResponsesTextPart
+	return json.Marshal(alias(p))
 }
 
 type openAIResponsesInputItem struct {
@@ -86,6 +95,31 @@ func responsesToolCallName(name string) string {
 	return name
 }
 
+func responsesMessageContent(msg runtime.Message, contentType, textOverride string) []openAIResponsesTextPart {
+	parts := make([]openAIResponsesTextPart, 0, len(msg.Parts))
+	texts := make([]string, 0, len(msg.Parts))
+	if textOverride != "" {
+		texts = append(texts, textOverride)
+	} else {
+		for _, part := range msg.Parts {
+			if part.Type == runtime.ContentPartTypeText && part.Text != "" {
+				texts = append(texts, part.Text)
+			}
+		}
+	}
+	for _, part := range msg.Parts {
+		if part.Type == runtime.ContentPartTypeJSON && len(part.Data) > 0 {
+			parts = append(parts, openAIResponsesTextPart{Raw: append(json.RawMessage(nil), part.Data...)})
+		}
+	}
+	if len(texts) > 0 {
+		parts = append([]openAIResponsesTextPart{{Type: contentType, Text: strings.Join(texts, "\n")}}, parts...)
+	}
+	if len(parts) == 0 {
+		parts = append(parts, openAIResponsesTextPart{Type: contentType, Text: ""})
+	}
+	return parts
+}
 func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCompatibility) any {
 	input := make([]openAIResponsesInputItem, 0, len(req.Messages))
 	for _, msg := range req.Messages {
@@ -131,12 +165,9 @@ func encodeOpenAIResponsesRequest(req runtime.Request, compat openAIResponsesCom
 				contentType = "output_text"
 			}
 			input = append(input, openAIResponsesInputItem{
-				Type: "message",
-				Role: role,
-				Content: []openAIResponsesTextPart{{
-					Type: contentType,
-					Text: text,
-				}},
+				Type:    "message",
+				Role:    role,
+				Content: responsesMessageContent(msg, contentType, text),
 			})
 		}
 	}

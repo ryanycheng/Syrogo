@@ -469,7 +469,7 @@ func lowerSemanticTurn(turn semantic.Turn) runtime.Message {
 			}
 		case semantic.SegmentData:
 			if segment.Data != nil {
-				message.Parts = append(message.Parts, runtime.ContentPart{Type: runtime.ContentPartTypeJSON, Data: append(json.RawMessage(nil), segment.Data.Value...)})
+				message.Parts = append(message.Parts, runtime.ContentPart{Type: runtime.ContentPartTypeJSON, Format: segment.Data.Format, Data: append(json.RawMessage(nil), segment.Data.Value...)})
 			}
 		}
 	}

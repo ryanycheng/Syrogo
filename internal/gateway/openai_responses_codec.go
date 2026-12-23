@@ -26,6 +26,7 @@ type openAIResponsesRequest struct {
 }
 
 type openAIResponsesInputItem struct {
+	ID      string                `json:"id,omitempty"`
 	Type    string                `json:"type"`
 	Role    string                `json:"role,omitempty"`
 	Content json.RawMessage       `json:"content,omitempty"`
@@ -41,6 +42,18 @@ type openAIResponsesContentPart struct {
 	Type  string          `json:"type"`
 	Text  string          `json:"text,omitempty"`
 	Value json.RawMessage `json:"value,omitempty"`
+	Raw   json.RawMessage `json:"-"`
+}
+
+func (p *openAIResponsesContentPart) UnmarshalJSON(data []byte) error {
+	type alias openAIResponsesContentPart
+	var decoded alias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*p = openAIResponsesContentPart(decoded)
+	p.Raw = append(p.Raw[:0], data...)
+	return nil
 }
 
 type openAIResponsesTool struct {
@@ -366,7 +379,11 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 			if err != nil {
 				return nil, err
 			}
-			if item.CallID == "" {
+			callID := item.CallID
+			if callID == "" {
+				callID = item.ID
+			}
+			if callID == "" {
 				return nil, fmt.Errorf("function_call_output.call_id is required")
 			}
 			toolCallType := "function"
@@ -374,7 +391,7 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 				toolCallType = "custom"
 			}
 			turns = append(turns, semantic.Turn{Role: semantic.RoleTool, Segments: []semantic.Segment{{Kind: semantic.SegmentToolResult, ToolResult: &semantic.ToolResult{
-				ToolCallID:   item.CallID,
+				ToolCallID:   callID,
 				ToolCallType: toolCallType,
 				Content:      content,
 				IsError:      item.Status == "error",
@@ -402,10 +419,19 @@ func parseOpenAIResponsesMessageContent(raw json.RawMessage) ([]semantic.Segment
 
 	result := make([]semantic.Segment, 0, len(parts))
 	for _, part := range parts {
-		if part.Type != "input_text" && part.Type != "output_text" && part.Type != "text" {
-			return nil, fmt.Errorf("unsupported responses content part type %q", part.Type)
+		if part.Type == "input_text" || part.Type == "output_text" || part.Type == "text" {
+			result = append(result, semantic.Segment{Kind: semantic.SegmentText, Text: part.Text})
+			continue
 		}
-		result = append(result, semantic.Segment{Kind: semantic.SegmentText, Text: part.Text})
+		if strings.HasPrefix(part.Type, "input_") || strings.HasPrefix(part.Type, "output_") {
+			payload := part.Raw
+			if len(payload) == 0 {
+				payload = json.RawMessage(`{}`)
+			}
+			result = append(result, semantic.Segment{Kind: semantic.SegmentData, Data: &semantic.DataPart{Format: part.Type, Value: append(json.RawMessage(nil), payload...)}})
+			continue
+		}
+		return nil, fmt.Errorf("unsupported responses content part type %q", part.Type)
 	}
 	return result, nil
 }
