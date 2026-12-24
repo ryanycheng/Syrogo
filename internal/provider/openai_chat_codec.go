@@ -72,6 +72,35 @@ func encodeOpenAIChatToolName(name string) string {
 	return name
 }
 
+func openAIChatCustomToolSchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"input":{"type":"string"}},"required":["input"],"additionalProperties":false}`)
+}
+
+func marshalOpenAIChatCustomToolInput(input string) string {
+	data, err := json.Marshal(map[string]string{"input": input})
+	if err != nil {
+		return `{"input":""}`
+	}
+	return string(data)
+}
+
+func unmarshalOpenAIChatCustomToolInput(arguments string) string {
+	input, ok := parseOpenAIChatCustomToolInput(arguments)
+	if ok {
+		return input
+	}
+	return arguments
+}
+
+func parseOpenAIChatCustomToolInput(arguments string) (string, bool) {
+	var wrapper struct {
+		Input string `json:"input"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &wrapper); err != nil {
+		return "", false
+	}
+	return wrapper.Input, true
+}
 func encodeOpenAIChatRequest(req runtime.Request) any {
 	messages := make([]openAIChatMessage, 0, len(req.Messages)+1)
 	if req.System != "" {
@@ -96,12 +125,16 @@ func encodeOpenAIChatRequest(req runtime.Request) any {
 		if len(msg.ToolCalls) > 0 {
 			encoded.ToolCalls = make([]openAIToolCall, 0, len(msg.ToolCalls))
 			for _, call := range msg.ToolCalls {
+				arguments := call.Arguments
+				if call.Type == "custom" {
+					arguments = marshalOpenAIChatCustomToolInput(call.Input)
+				}
 				encoded.ToolCalls = append(encoded.ToolCalls, openAIToolCall{
 					ID:   call.ID,
 					Type: "function",
 					Function: openAIToolCallFunction{
-						Name:      call.Name,
-						Arguments: call.Arguments,
+						Name:      encodeOpenAIChatToolName(call.Name),
+						Arguments: arguments,
 					},
 				})
 			}
@@ -122,12 +155,16 @@ func encodeOpenAIChatRequest(req runtime.Request) any {
 			if shouldDropOpenAIChatTool(tool) {
 				continue
 			}
+			parameters := normalizedToolSchema(tool.InputSchema)
+			if tool.Type == "custom" {
+				parameters = openAIChatCustomToolSchema()
+			}
 			payload.Tools = append(payload.Tools, openAIToolDefinition{
 				Type: "function",
 				Function: openAIToolSpecDefinition{
 					Name:        encodeOpenAIChatToolName(tool.Name),
 					Description: tool.Description,
-					Parameters:  normalizedToolSchema(tool.InputSchema),
+					Parameters:  parameters,
 				},
 			})
 		}
@@ -153,6 +190,12 @@ func shouldDropOpenAIChatTool(tool runtime.ToolDefinition) bool {
 	return false
 }
 
+func decodeOpenAIChatToolName(name string) string {
+	if index := strings.Index(name, "__"); index > 0 {
+		return name[:index] + "." + name[index+2:]
+	}
+	return name
+}
 func decodeOpenAIChatResponse(resp openAIChatResponseEnvelope) (runtime.Response, error) {
 	if len(resp.Choices) == 0 {
 		return runtime.Response{}, NewFatalError(fmt.Errorf("upstream response missing choices"))
@@ -176,12 +219,12 @@ func decodeOpenAIChatResponse(resp openAIChatResponseEnvelope) (runtime.Response
 			input := ""
 			if strings.HasSuffix(call.Function.Name, "__exec") {
 				callType = "custom"
-				input = call.Function.Arguments
+				input = unmarshalOpenAIChatCustomToolInput(call.Function.Arguments)
 			}
 			message.ToolCalls = append(message.ToolCalls, runtime.ToolCall{
 				ID:        call.ID,
 				Type:      callType,
-				Name:      encodeOpenAIChatToolName(call.Function.Name),
+				Name:      decodeOpenAIChatToolName(call.Function.Name),
 				Arguments: call.Function.Arguments,
 				Input:     input,
 			})

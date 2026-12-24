@@ -291,6 +291,25 @@ func TestDecodeOpenAIChatResponseMapsAssistantToolCalls(t *testing.T) {
 	}
 }
 
+func TestEncodeAndDecodeOpenAIChatNamespacedToolCall(t *testing.T) {
+	payload := encodeOpenAIChatRequest(runtime.Request{
+		Model:    "gpt-6.1-sol",
+		Tools:    []runtime.ToolDefinition{{Type: "custom", Name: "functions.exec", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+		Messages: []runtime.Message{{Role: runtime.MessageRoleAssistant, ToolCalls: []runtime.ToolCall{{ID: "call_exec", Type: "custom", Name: "functions.exec", Input: "code"}}}},
+	})
+	body := payload.(openAIChatRequest)
+	if body.Tools[0].Function.Name != "functions__exec" || body.Messages[0].ToolCalls[0].Function.Name != "functions__exec" {
+		t.Fatalf("encoded names = %q, %q, want functions__exec", body.Tools[0].Function.Name, body.Messages[0].ToolCalls[0].Function.Name)
+	}
+	decoded, err := decodeOpenAIChatResponse(openAIChatResponseEnvelope{ID: "resp_1", Object: "chat.completion", Model: "gpt-6.1-sol", Choices: []struct {
+		FinishReason string            `json:"finish_reason"`
+		Message      openAIChatMessage `json:"message"`
+	}{{FinishReason: "tool_calls", Message: openAIChatMessage{Role: "assistant", ToolCalls: []openAIToolCall{{ID: "call_exec", Type: "function", Function: openAIToolCallFunction{Name: "functions__exec", Arguments: "code"}}}}}},
+	})
+	if err != nil || len(decoded.Message.ToolCalls) != 1 || decoded.Message.ToolCalls[0].Name != "functions.exec" {
+		t.Fatalf("decoded = %#v, err=%v, want functions.exec", decoded.Message.ToolCalls, err)
+	}
+}
 func TestEncodeOpenAIChatRequestPreservesJSONToolResultPayload(t *testing.T) {
 	payload := encodeOpenAIChatRequest(runtime.Request{
 		Model: "gpt-4o-mini",

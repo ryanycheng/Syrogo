@@ -44,6 +44,18 @@ type openAIChatStreamChunk struct {
 	} `json:"usage,omitempty"`
 }
 
+func isOpenAIChatCustomTool(name string, req runtime.Request) bool {
+	if strings.HasSuffix(name, "__exec") || strings.HasSuffix(name, "__wait") {
+		return true
+	}
+	for _, tool := range req.Tools {
+		if tool.Type == "custom" && encodeOpenAIChatToolName(tool.Name) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func decodeOpenAIChatStream(body io.Reader, req runtime.Request, estimateUsage bool) (<-chan runtime.StreamEvent, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024)
@@ -125,6 +137,12 @@ func decodeOpenAIChatStream(body io.Reader, req runtime.Request, estimateUsage b
 					state.arguments.WriteString(call.Function.Arguments)
 				}
 				tool := runtime.ToolCall{ID: state.id, Name: state.name}
+				if isOpenAIChatCustomTool(state.name, req) {
+					tool.Type = "custom"
+					if input, ok := parseOpenAIChatCustomToolInput(state.arguments.String()); ok {
+						tool.Input = input
+					}
+				}
 				if hasArgumentsDelta || state.arguments.Len() > 0 {
 					tool.Arguments = compactJSONString(state.arguments.String())
 				}

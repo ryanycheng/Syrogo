@@ -192,6 +192,7 @@ func buildSemanticRequestFromResponses(req openAIResponsesRequest) (semantic.Req
 	if err != nil {
 		return semantic.Request{}, err
 	}
+	turns = restoreResponsesInputNamespaceNames(turns, additionalTools)
 	allTools := make([]openAIResponsesTool, 0, len(req.Tools)+len(additionalTools))
 	allTools = append(allTools, req.Tools...)
 	allTools = append(allTools, additionalTools...)
@@ -247,6 +248,38 @@ func chatToolName(namespace, name string) string {
 	return namespace + "__" + name
 }
 
+func restoreResponsesInputNamespaceNames(turns []semantic.Turn, tools []openAIResponsesTool) []semantic.Turn {
+	nameMap := make(map[string]string)
+	var walk func([]openAIResponsesTool, string)
+	walk = func(items []openAIResponsesTool, prefix string) {
+		for _, tool := range items {
+			if tool.Type == "namespace" {
+				next := tool.Name
+				if prefix != "" {
+					next = prefix + "." + next
+				}
+				walk(tool.Tools, next)
+				continue
+			}
+			if prefix != "" {
+				nameMap[tool.Name] = prefix + "." + tool.Name
+			}
+		}
+	}
+	walk(tools, "")
+	for ti := range turns {
+		for si := range turns[ti].Segments {
+			segment := &turns[ti].Segments[si]
+			if segment.ToolCall == nil || strings.Contains(segment.ToolCall.Name, ".") {
+				continue
+			}
+			if mapped, ok := nameMap[segment.ToolCall.Name]; ok {
+				segment.ToolCall.Name = mapped
+			}
+		}
+	}
+	return turns
+}
 func parseOpenAIResponsesTools(raw []openAIResponsesTool) ([]semantic.ToolDefinition, error) {
 	return parseOpenAIResponsesToolsWithPrefix(raw, "")
 }
@@ -354,6 +387,8 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 	}
 
 	turns := make([]semantic.Turn, 0, len(items))
+	seenCalls := make(map[string]bool)
+	seenResults := make(map[string]bool)
 	pendingCallIDs := make(map[string][]string)
 	for _, item := range items {
 		if item.Type == "function_call" && item.CallID != "" {
@@ -373,8 +408,20 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 			}
 			turns = append(turns, semantic.Turn{Role: role, Segments: segments})
 		case "function_call":
+			if item.CallID != "" && seenCalls[item.CallID] {
+				continue
+			}
+			if item.CallID != "" {
+				seenCalls[item.CallID] = true
+			}
 			turns = append(turns, semantic.Turn{Role: semantic.RoleAssistant, Segments: []semantic.Segment{{Kind: semantic.SegmentToolCall, ToolCall: &semantic.ToolCall{ID: item.CallID, Type: "function", Name: item.Name, Arguments: normalizedJSONOrRaw(item.Input)}}}})
 		case "custom_tool_call":
+			if item.CallID != "" && seenCalls[item.CallID] {
+				continue
+			}
+			if item.CallID != "" {
+				seenCalls[item.CallID] = true
+			}
 			var input string
 			if err := json.Unmarshal(item.Input, &input); err != nil {
 				return nil, fmt.Errorf("custom_tool_call.input must be string")
@@ -398,6 +445,10 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 			if callID == "" {
 				return nil, fmt.Errorf("function_call_output.call_id is required")
 			}
+			if seenResults[callID] {
+				continue
+			}
+			seenResults[callID] = true
 			toolCallType := "function"
 			if item.Type == "custom_tool_call_output" {
 				toolCallType = "custom"
@@ -566,6 +617,9 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 	role := string(runtime.MessageRoleAssistant)
 	messageParts := make([]map[string]any, 0, 1)
 	toolCalls := make([]runtime.ToolCall, 0)
+	toolCallPositions := make(map[int]int)
+	customToolInputs := make(map[int]string)
+	customToolItemIDs := make(map[int]string)
 	var usage *runtime.Usage
 	sequence := 1
 	currentTextIndex := -1
@@ -750,6 +804,25 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 			if event.ToolCall != nil {
 				finalizeTextPart()
 				call := *event.ToolCall
+				if position, ok := toolCallPositions[event.ToolCallIndex]; ok {
+					toolCalls[position].Arguments = call.Arguments
+					if call.Type == "custom" && call.Input != "" && customToolInputs[event.ToolCallIndex] != call.Input {
+						customToolInputs[event.ToolCallIndex] = call.Input
+						appendFrame("response.custom_tool_call_input.delta", map[string]any{
+							"output_index": toolOutputIndex + event.ToolCallIndex,
+							"item_id":      nonEmpty(call.ID, fmt.Sprintf("call_%d", event.ToolCallIndex)),
+							"delta":        call.Input,
+						})
+					}
+					if call.Type == "custom" {
+						toolCalls[position].Input = call.Input
+					}
+					if call.ID != "" {
+						toolCalls[position].ID = call.ID
+					}
+					continue
+				}
+				toolCallPositions[event.ToolCallIndex] = len(toolCalls)
 				toolCalls = append(toolCalls, call)
 				itemID := nonEmpty(call.ID, fmt.Sprintf("call_%d", event.ToolCallIndex))
 				item := map[string]any{
@@ -765,11 +838,21 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 				} else {
 					item["arguments"] = ""
 				}
+				customToolItemIDs[event.ToolCallIndex] = itemID
 				appendFrame("response.output_item.added", map[string]any{
 					"output_index": toolOutputIndex + event.ToolCallIndex,
 					"item":         item,
 				})
-				if call.Type != "custom" {
+				if call.Type == "custom" {
+					if call.Input != "" {
+						customToolInputs[event.ToolCallIndex] += call.Input
+						appendFrame("response.custom_tool_call_input.delta", map[string]any{
+							"output_index": toolOutputIndex + event.ToolCallIndex,
+							"item_id":      itemID,
+							"delta":        call.Input,
+						})
+					}
+				} else {
 					appendFrame("response.function_call_arguments.done", map[string]any{
 						"output_index": toolOutputIndex + event.ToolCallIndex,
 						"item_id":      itemID,
@@ -778,10 +861,12 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 					})
 				}
 
-				appendFrame("response.output_item.done", map[string]any{
-					"output_index": toolOutputIndex + event.ToolCallIndex,
-					"item":         functionCallItem(call, "completed"),
-				})
+				if call.Type != "custom" {
+					appendFrame("response.output_item.done", map[string]any{
+						"output_index": toolOutputIndex + event.ToolCallIndex,
+						"item":         functionCallItem(call, "completed"),
+					})
+				}
 			}
 		case runtime.StreamEventUsage:
 			if event.Usage != nil {
@@ -800,8 +885,21 @@ func openAIResponsesStreamFrames(plan runtime.ExecutionPlan, events <-chan runti
 			if len(messageParts) > 0 || len(toolCalls) == 0 {
 				output = append(output, messageItem("completed"))
 			}
-			for _, call := range toolCalls {
+			for index, call := range toolCalls {
+				if call.Type == "custom" {
+					call.Input = customToolInputs[index]
+					toolCalls[index] = call
+					appendFrame("response.custom_tool_call_input.done", map[string]any{
+						"output_index": toolOutputIndex + index,
+						"item_id":      customToolItemIDs[index],
+						"input":        customToolInputs[index],
+					})
+				}
 				output = append(output, functionCallItem(call, "completed"))
+				appendFrame("response.output_item.done", map[string]any{
+					"output_index": toolOutputIndex + index,
+					"item":         functionCallItem(call, "completed"),
+				})
 			}
 			appendFrame("response.output_item.done", map[string]any{
 				"output_index": messageOutputIndex,
