@@ -390,9 +390,24 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 	seenCalls := make(map[string]bool)
 	seenResults := make(map[string]bool)
 	pendingCallIDs := make(map[string][]string)
+	pendingCustomCallIDs := make([]string, 0)
+	callItemIDs := make(map[string]string)
 	for _, item := range items {
-		if item.Type == "function_call" && item.CallID != "" {
-			pendingCallIDs[item.Name] = append(pendingCallIDs[item.Name], item.CallID)
+		switch item.Type {
+		case "function_call":
+			if item.CallID != "" {
+				pendingCallIDs[item.Name] = append(pendingCallIDs[item.Name], item.CallID)
+				if item.ID != "" {
+					callItemIDs[item.ID] = item.CallID
+				}
+			}
+		case "custom_tool_call":
+			if item.CallID != "" {
+				pendingCustomCallIDs = append(pendingCustomCallIDs, item.CallID)
+				if item.ID != "" {
+					callItemIDs[item.ID] = item.CallID
+				}
+			}
 		}
 	}
 	for _, item := range items {
@@ -433,6 +448,13 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 				return nil, err
 			}
 			callID := item.CallID
+			if mapped, ok := callItemIDs[callID]; ok {
+				callID = mapped
+			}
+			if callID == "" && item.Type == "custom_tool_call_output" && len(pendingCustomCallIDs) > 0 {
+				callID = pendingCustomCallIDs[0]
+				pendingCustomCallIDs = pendingCustomCallIDs[1:]
+			}
 			if callID == "" {
 				if ids := pendingCallIDs[item.Name]; len(ids) > 0 {
 					callID = ids[0]
@@ -440,6 +462,9 @@ func parseOpenAIResponsesInput(raw json.RawMessage) ([]semantic.Turn, error) {
 				}
 			}
 			if callID == "" {
+				if strings.HasPrefix(item.ID, "fco_") || strings.HasPrefix(item.ID, "ctco_") {
+					continue
+				}
 				callID = item.ID
 			}
 			if callID == "" {

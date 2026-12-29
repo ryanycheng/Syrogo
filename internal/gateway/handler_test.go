@@ -2473,6 +2473,42 @@ func TestResponsesCustomToolLoopUsesOpenAIResponsesProvider(t *testing.T) {
 	}
 }
 
+func TestParseResponsesCustomToolOutputRestoresMissingCallID(t *testing.T) {
+	turns, err := parseOpenAIResponsesInput(json.RawMessage(`[{"type":"custom_tool_call","call_id":"call_original","name":"exec","input":"code"},{"type":"custom_tool_call_output","id":"fco_output","output":"result"}]`))
+	if err != nil {
+		t.Fatalf("parseOpenAIResponsesInput() error = %v", err)
+	}
+	if len(turns) != 2 || turns[1].Segments[0].ToolResult == nil {
+		t.Fatalf("turns = %#v, want custom tool result", turns)
+	}
+	if got := turns[1].Segments[0].ToolResult.ToolCallID; got != "call_original" {
+		t.Fatalf("ToolCallID = %q, want call_original", got)
+	}
+}
+
+func TestParseResponsesCustomToolOutputRestoresWrongOutputItemCallID(t *testing.T) {
+	turns, err := parseOpenAIResponsesInput(json.RawMessage(`[{"type":"custom_tool_call","id":"fco_call_item","call_id":"call_original","name":"exec","input":"code"},{"type":"custom_tool_call_output","id":"ctco_output","call_id":"fco_call_item","output":"result"}]`))
+	if err != nil {
+		t.Fatalf("parseOpenAIResponsesInput() error = %v", err)
+	}
+	if len(turns) != 2 || turns[1].Segments[0].ToolResult == nil {
+		t.Fatalf("turns = %#v, want custom tool result", turns)
+	}
+	if got := turns[1].Segments[0].ToolResult.ToolCallID; got != "call_original" {
+		t.Fatalf("ToolCallID = %q, want call_original", got)
+	}
+}
+
+func TestParseResponsesCustomToolOutputDropsOrphanOutputItem(t *testing.T) {
+	turns, err := parseOpenAIResponsesInput(json.RawMessage(`[{"type":"function_call_output","id":"fco_orphan","name":"browser_tabs","output":"stale"}]`))
+	if err != nil {
+		t.Fatalf("parseOpenAIResponsesInput() error = %v", err)
+	}
+	if len(turns) != 0 {
+		t.Fatalf("turns = %#v, want orphan output dropped", turns)
+	}
+}
+
 func TestResponsesStreamsFunctionToolCallFrames(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/responses" {
